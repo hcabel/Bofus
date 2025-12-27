@@ -97,6 +97,7 @@ pub fn setup(
     mut tile_materials: ResMut<Assets<GridMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    info!("Setup map");
     // Sky light
     commands.insert_resource(AmbientLight {
         color: Color::WHITE,
@@ -139,6 +140,78 @@ pub fn setup(
         block_mesh: meshes.add(Cuboid::new(tile::SIZE, 0.5, tile::SIZE)),
         ..default()
     });
+}
+
+pub fn spawn(
+    mut commands: Commands,
+    args: Res<crate::ProcessArgs>,
+    current_chunk: Res<CurrentChunk>,
+    chunk_assets: Res<Assets<Chunk>>,
+) {
+    // q_camera_pivot.single_mut().translation = trigger.0.world_center();
+
+    // spawn new tiles
+    if args.show_grid {
+        let chunk = chunk_assets.get(current_chunk.grid.id()).unwrap();
+        for z in 0..chunk::SIZE_Z {
+            for x in 0..chunk::SIZE_X {
+                let tile_coord = TileCoordinate::new(
+                    current_chunk.x * chunk::SIZE_X as i32 + x as i32,
+                    current_chunk.z * chunk::SIZE_Z as i32 + z as i32,
+                );
+                let tile = chunk.get_tile(tile_coord.to_local()).unwrap().clone();
+                tile::spawn(&mut commands, &map_handles, tile, tile_coord.to_world());
+            }
+        }
+    }
+    // // load new background texture
+    // map_handles.background_material = materials.add(StandardMaterial {
+    //     base_color_texture: Some(current_chunk.background),
+    //     depth_bias: -10.0, // FIXME: No effect
+    //     unlit: true,
+    //     ..default()
+    // });
+    // // spawn background
+    // const SCREEN_SIZE_X: u32 = 2636;
+    // const SCREEN_SIZE_Y: u32 = 1362;
+    // let Projection::Orthographic(orthographic) = q_projection.single() else {
+    //     panic!("Failed to get orthographic projection");
+    // };
+    // let height = orthographic.area.height();
+    // let ratio = height / SCREEN_SIZE_Y as f32;
+    // let width = SCREEN_SIZE_X as f32 * ratio / 2.0;
+    // let center = trigger.0.world_center() + Vec3::Z * height * 0.055 * 2.0
+    //     - Vec3::X * tile::SPACING_X * 0.25
+    //     - Vec3::Y * 0.1;
+    // commands.spawn((
+    //     Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::new(width, height)))),
+    //     MeshMaterial3d(map_handles.background_material.clone()),
+    //     Transform {
+    //         translation: center,
+    //         ..default()
+    //     },
+    //     MapComponent,
+    //     RaycastMesh::<()>::default(),
+    // ));
+    commands.spawn((
+        ImageNode::new(current_chunk.background),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::ZERO,
+            bottom: Val::ZERO,
+            left: Val::ZERO,
+            right: Val::ZERO,
+            ..default()
+        },
+        RenderLayers::layer(2),
+        MapComponent,
+    ));
+}
+
+pub(super) fn despawn(mut commands: Commands, q_map_component: Query<Entity, With<MapComponent>>) {
+    for tile_entity in q_map_component.iter() {
+        commands.entity(tile_entity).despawn_recursive();
+    }
 }
 
 #[cfg(debug_assertions)]

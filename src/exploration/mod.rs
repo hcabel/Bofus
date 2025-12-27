@@ -1,3 +1,5 @@
+use std::borrow::Borrow;
+
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     prelude::*,
@@ -28,6 +30,7 @@ enum State {
     #[default]
     Loading,
     Exploration,
+    ChunkTransition,
     Combat,
 }
 
@@ -36,15 +39,23 @@ pub fn init(app: &mut App) {
     map::init(app);
     loading::init(app);
 
-    app.add_systems(OnEnter(GameMode::Exploration), loading::start)
-        .add_systems(OnEnter(LoadingState::Completed), go_in_explaration_mode)
+    app.insert_state(State::default())
+        .add_systems(OnEnter(GameMode::Exploration), loading::start)
+        .add_systems(
+            OnEnter(LoadingState::Completed),
+            (go_in_explaration_mode, map::setup).chain(),
+        )
+        .add_systems(
+            OnEnter(State::ChunkTransition),
+            (map::despawn, map::spawn).chain(),
+        )
         .add_systems(
             OnEnter(State::Exploration),
             (
                 map::setup,
                 //map::spawn_fresh,
                 //map::preload_adjacents,
-                player::spawn_main_character,
+                // player::spawn_main_character,
             ),
         );
 
@@ -65,12 +76,22 @@ pub fn init(app: &mut App) {
 }
 
 fn go_in_explaration_mode(
-    mut next_game_mode: ResMut<NextState<GameMode>>,
+    mut commands: Commands,
+    mut next_state: ResMut<NextState<State>>,
     mut next_loading_state: ResMut<NextState<LoadingState>>,
+    save_data_assets: Res<Assets<save::Data>>,
     handles: Res<loading::Handles>,
 ) {
     next_loading_state.set(LoadingState::Idle); // Reset loading state
-    next_game_mode.set(GameMode::Exploration);
+    next_state.set(State::ChunkTransition);
+    let save_data = save_data_assets
+        .get(handles.0[0].clone().typed_unchecked::<save::Data>().id())
+        .unwrap();
+    commands.insert_resource(save_data.player_info.clone());
+    commands.insert_resource(map::CurrentChunk {
+        grid: handles.0[1].clone().typed_unchecked::<map::Chunk>(),
+        background: handles.0[2].clone().typed_unchecked::<Image>(),
+    });
 }
 
 // #[derive(Component)]
@@ -80,8 +101,8 @@ fn go_in_explaration_mode(
 // #[require(Transform)]
 // struct Raycaster;
 
-// #[derive(Resource)]
-// struct RenderTargetImage(Handle<Image>);
+#[derive(Resource)]
+struct RenderTargetImage(Handle<Image>);
 
 // #[derive(Resource)]
 // struct CurrentBackground(Handle<Image>);

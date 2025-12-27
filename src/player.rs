@@ -47,6 +47,7 @@ pub fn spawn_main_character(
     save_data_assets: Res<Assets<save::Data>>,
     save_data_handle: Res<save::ResHandle>,
 ) {
+    info!("Spawn character");
     let save_data = save_data_assets.get(&save_data_handle.0).unwrap();
     spawn_player_character(
         &mut commands,
@@ -69,6 +70,7 @@ pub fn spawn_player_character<'a>(
     player: Player,
     position: Vec3,
 ) -> EntityCommands<'a> {
+    // Player mesh
     let root = commands
         .spawn((
             Mesh3d(meshes.add(Cuboid::new(PLAYER_SIZES.x, PLAYER_SIZES.y, PLAYER_SIZES.z))),
@@ -79,6 +81,7 @@ pub fn spawn_player_character<'a>(
         ))
         .id();
 
+    // Player shadow
     commands
         .spawn((
             Mesh3d(meshes.add(Plane3d::new(

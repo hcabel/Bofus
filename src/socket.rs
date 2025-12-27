@@ -31,15 +31,15 @@ pub fn start_connection(mut commands: Commands) {
 #[derive(Debug, Resource)]
 pub struct MyId(pub PeerId);
 
-fn poll_id(mut commands: Commands, mut socket: ResMut<MatchboxSocket<SingleChannel>>) {
+fn poll_id(mut commands: Commands, mut socket: ResMut<MatchboxSocket>) {
     if let Some(id) = socket.id() {
         commands.insert_resource(MyId(id));
     }
 }
 
-pub fn is_connected(socket: Option<Res<MatchboxSocket<SingleChannel>>>) -> bool {
+pub fn is_connected(socket: Option<Res<MatchboxSocket>>) -> bool {
     if let Some(socket) = socket {
-        !socket.is_closed()
+        !socket.all_channels_closed()
     } else {
         false
     }
@@ -114,7 +114,7 @@ pub struct UpdatePlayerPosition {
 pub struct UpdatePlayerPositionEvent(pub UpdatePlayerPosition, pub PeerId);
 
 pub fn poll_messages(
-    mut socket: ResMut<MatchboxSocket<SingleChannel>>,
+    mut socket: ResMut<MatchboxSocket>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -128,7 +128,7 @@ pub fn poll_messages(
         }
     }
 
-    for received in socket.receive() {
+    for received in socket.channel_mut(0).receive() {
         let message = bincode::deserialize::<Message>(&*received.1).unwrap();
         match message {
             Message::PlayerInitInfo { id, name, x, z } => {
@@ -188,19 +188,19 @@ pub enum SendMessageEvent {
 
 pub fn send_queued_messages(
     trigger: Trigger<SendMessageEvent>,
-    mut socket: ResMut<MatchboxSocket<SingleChannel>>,
+    mut socket: ResMut<MatchboxSocket>,
 ) {
     let event: &SendMessageEvent = trigger.event();
     match event {
         SendMessageEvent::ToPeer(message, peer_id) => {
             let message = bincode::serialize(&message).unwrap().into_boxed_slice();
-            socket.send(message, *peer_id);
+            socket.channel_mut(0).send(message, *peer_id);
         }
         SendMessageEvent::Broadcast(message) => {
             let message = bincode::serialize(&message).unwrap().into_boxed_slice();
             let peers = socket.connected_peers().collect::<Vec<_>>();
             for peer in peers.iter() {
-                socket.send(message.clone(), *peer);
+                socket.channel_mut(0).send(message.clone(), *peer);
             }
         }
     };

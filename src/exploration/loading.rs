@@ -12,6 +12,8 @@ pub enum LoadingState {
 
 pub fn init(app: &mut App) {
     app.init_state::<LoadingState>()
+        .init_asset::<save::Data>()
+        .init_asset_loader::<save::Data>()
         .add_systems(Update, poll.run_if(in_state(LoadingState::Loading)))
         .add_systems(
             OnTransition {
@@ -30,6 +32,7 @@ pub fn start(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
 ) {
+    info!("Loading started");
     commands.insert_resource(Handles(vec![asset_server
         .load::<save::Data>("player_info.ron")
         .untyped()]));
@@ -43,14 +46,14 @@ pub fn poll(
     mut handles: ResMut<Handles>,
     save_data_assets: Res<Assets<save::Data>>,
 ) {
-    let count = handles.0.len();
-    if count == 1 {
+    if handles.0.len() == 1 {
         let save_data_handle = handles.0.first().unwrap().clone().typed::<save::Data>();
         if asset_server
             .get_load_state(save_data_handle.id())
             .unwrap()
             .is_loaded()
         {
+            // Once player_info are loaded, use this data to load the chunk where the player is located
             let save_data = save_data_assets.get(save_data_handle.id()).unwrap();
             let player_chunk_coords = map::ChunkCoordinate::from_world(save_data.player_position);
             let chunk = map::chunk::load(player_chunk_coords, &asset_server).unwrap();
@@ -71,6 +74,7 @@ pub fn poll(
         }
     }
 
+    info!("Loading ended");
     next_loading_state.set(LoadingState::Completed);
 }
 
