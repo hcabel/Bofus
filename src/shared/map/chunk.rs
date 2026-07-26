@@ -4,6 +4,7 @@ use std::ops::{Add, Div, Mul, Sub};
 
 use bevy::{
     asset::{Asset, AssetLoader, AssetServer, LoadContext, io::Reader},
+    image::Image,
     math::Vec3,
     prelude::Res,
     reflect::Reflect,
@@ -133,8 +134,8 @@ pub fn load(coord: ChunkCoordinate, asset_server: &Res<AssetServer>) -> Result<C
     // {
     //     panic!("Missing map files for chunk {:?}", coord);
     // }
-    let background = asset_server.load(background_path);
-    let grid = asset_server.load(data_path);
+    let background = asset_server.load::<Image>(background_path);
+    let grid = asset_server.load::<Chunk>(data_path);
     Ok(CurrentChunk { grid, background })
 }
 
@@ -147,11 +148,11 @@ pub fn save(chunk: &Chunk, coord: ChunkCoordinate) -> Result<()> {
 }
 
 pub fn map_background_file_path(coord: ChunkCoordinate) -> String {
-    format!("map/{},{}_TileData.ron", coord.x, coord.z)
+    format!("map/{},{}.png", coord.x, coord.z)
 }
 
 pub fn map_data_file_path(coord: ChunkCoordinate) -> String {
-    format!("map/{},{}_TileData.ron", coord.x, coord.z)
+    format!("map/{},{}.chunk.ron", coord.x, coord.z)
 }
 
 impl AssetLoader for Chunk {
@@ -172,7 +173,7 @@ impl AssetLoader for Chunk {
     }
 
     fn extensions(&self) -> &[&str] {
-        &["ron"]
+        &["chunk.ron"]
     }
 }
 
