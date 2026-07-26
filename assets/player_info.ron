@@ -1,0 +1,21 @@
+(
+    player_info: (
+        name: "Miroika",
+        max_health: 100,
+        action_points: 3,
+        movement_points: 3,
+        stats: (
+            vitality: 0,
+            agility: 0,
+            chance: 0,
+            strength: 0,
+            intelligence: 0,
+            unspent_points: 0,
+        ),
+    ),
+    player_position: (
+        x: 0,
+        z: 0,
+        state: (),
+    ),
+)
