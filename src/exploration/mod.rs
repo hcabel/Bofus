@@ -1,13 +1,10 @@
 use bevy::{
-    app::{App, Update},
-    asset::{AssetApp, Assets, RenderAssetUsages},
+    app::App,
+    asset::{Assets, RenderAssetUsages},
     camera::{RenderTarget, ScalingMode, visibility::RenderLayers},
     color::Color,
     core_pipeline::tonemapping::Tonemapping,
-    ecs::{
-        schedule::IntoScheduleConfigs,
-        system::{Commands, ResMut},
-    },
+    ecs::system::{Commands, ResMut},
     image::Image,
     log::info,
     math::{
@@ -18,10 +15,6 @@ use bevy::{
     pbr::{MeshMaterial3d, StandardMaterial},
     prelude::{Plugin as BevyPlugin, *},
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-    state::{
-        condition::in_state,
-        state::{OnEnter, OnExit},
-    },
     transform::components::Transform,
 };
 
@@ -31,79 +24,79 @@ use crate::{
     shared::{
         map::{self, ChunkCoordinate, CurrentChunk, TileCoordinate},
         player::PLAYER_SIZES,
-        save_file,
     },
-    state::GameState,
 };
+
+#[derive(Event)]
+pub struct SpawnMainCharacterEvent;
+
+#[derive(Event)]
+pub struct SpawnIsometricCameraEvent;
 
 pub struct Plugin;
 
 impl BevyPlugin for Plugin {
     fn build(&self, app: &mut App) {
-        app.add_sub_state::<loading::Phase>()
-            .init_resource::<loading::Data>()
-            .add_systems(OnEnter(GameState::Loading), loading::setup_ui)
-            .add_systems(OnExit(GameState::Loading), loading::cleanup_ui)
-            .add_systems(OnEnter(loading::Phase::LoadSaveFile), loading::start)
-            .add_systems(Update, loading::poll)
-            .add_systems(OnEnter(loading::Phase::Spawning), spawn_world);
+        app.add_plugins(loading::Plugin)
+            .init_asset::<map::chunk::Chunk>()
+            .init_asset_loader::<map::chunk::Chunk>();
 
-        //     app.add_systems(
-        //     Update,
-        //     wait_for_render.run_if(in_state(LoadingPhase::Finalize)),
-        // );
+        // Assuming you converted these to observers as discussed earlier
+        app.add_observer(spawn_main_character);
+        app.add_observer(spawn_isometric_camera);
     }
 }
 
-fn spawn_chunk(
-    mut commands: Commands,
-    map_handles: Res<map::Handles>,
-    current_chunk: Res<CurrentChunk>,
-    assets_chunk: Res<Assets<map::chunk::Chunk>>,
-) {
-    let chunk = assets_chunk
-        .get(&current_chunk.grid)
-        .expect("Current chunk should be loaded");
-    chunk.0.iter().enumerate().for_each(|(z, row)| {
-        row.iter().enumerate().for_each(|(x, tile)| {
-            map::tile::spawn(
-                &mut commands,
-                &map_handles,
-                *tile,
-                TileCoordinate::new(x as i32, z as i32).to_vec(),
-            );
-        });
-    });
+// fn spawn_chunk(
+//     mut commands: Commands,
+//     map_handles: Res<map::Handles>,
+//     current_chunk: Res<CurrentChunk>,
+//     assets_chunk: Res<Assets<map::chunk::Chunk>>,
+// ) {
+//     let chunk = assets_chunk
+//         .get(&current_chunk.grid)
+//         .expect("Current chunk should be loaded");
+//     chunk.0.iter().enumerate().for_each(|(z, row)| {
+//         row.iter().enumerate().for_each(|(x, tile)| {
+//             map::tile::spawn(
+//                 &mut commands,
+//                 &map_handles,
+//                 *tile,
+//                 TileCoordinate::new(x as i32, z as i32).to_vec(),
+//             );
+//         });
+//     });
 
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::ZERO,
-                bottom: Val::ZERO,
-                left: Val::ZERO,
-                right: Val::ZERO,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            ZIndex(-1),
-            RenderLayers::layer(1),
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                ImageNode::new(current_chunk.background.clone()),
-                Node {
-                    height: Val::Percent(100.0),
-                    width: Val::Auto,
-                    ..default()
-                },
-                RenderLayers::layer(1),
-            ));
-        });
-}
+//     commands
+//         .spawn((
+//             Node {
+//                 position_type: PositionType::Absolute,
+//                 top: Val::ZERO,
+//                 bottom: Val::ZERO,
+//                 left: Val::ZERO,
+//                 right: Val::ZERO,
+//                 justify_content: JustifyContent::Center,
+//                 align_items: AlignItems::Center,
+//                 ..default()
+//             },
+//             ZIndex(-1),
+//             RenderLayers::layer(1),
+//         ))
+//         .with_children(|parent| {
+//             parent.spawn((
+//                 ImageNode::new(current_chunk.background.clone()),
+//                 Node {
+//                     height: Val::Percent(100.0),
+//                     width: Val::Auto,
+//                     ..default()
+//                 },
+//                 RenderLayers::layer(1),
+//             ));
+//         });
+// }
 
 fn spawn_main_character(
+    _: On<SpawnMainCharacterEvent>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -111,7 +104,7 @@ fn spawn_main_character(
     // player: Player,
     // position: Vec3,
 ) {
-    warn!("Spawning main character");
+    info!("Spawning main character");
     let position = ChunkCoordinate::new(0, 0).center();
     commands
         .spawn((
@@ -133,7 +126,11 @@ fn spawn_main_character(
         });
 }
 
-fn spawn_isometric_camera(mut commands: Commands, mut image_assets: ResMut<Assets<Image>>) {
+fn spawn_isometric_camera(
+    _: On<SpawnIsometricCameraEvent>,
+    mut commands: Commands,
+    mut image_assets: ResMut<Assets<Image>>,
+) {
     info!("Spawn isometric camera");
 
     let magic = (20.0 * map::tile::SPACING_Z) / 100.0 * (100.0); // + 16.0); // 16% for the UI

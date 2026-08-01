@@ -94,30 +94,6 @@ pub fn setup(
     mut tile_materials: ResMut<Assets<GridMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    // Sky light
-    // commands.insert_resource(AmbientLight {
-    //     color: Color::WHITE,
-    //     brightness: 500.0,
-    // });
-    // Sun light
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 20_000.0,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform {
-            translation: Vec3::new(0.0, 2.0, 0.0),
-            rotation: Quat::from_euler(
-                EulerRot::YXZ,
-                std::f32::consts::FRAC_PI_4 * 3.0,
-                -std::f32::consts::FRAC_PI_4,
-                0.0,
-            ),
-            ..default()
-        },
-        // bevy::pbr::CascadeShadowConfig::default(),
-    ));
     // create map materials and meshes
     let half_tile_size = tile::SIZE / 2.0;
     commands.insert_resource(Handles {
