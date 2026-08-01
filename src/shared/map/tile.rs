@@ -167,7 +167,7 @@ pub enum Tile {
 
 pub fn spawn(
     commands: &mut Commands,
-    map_handles: &ResMut<map::Handles>,
+    map_handles: &Res<map::Handles>,
     tile: Tile,
     coordinate: Vec3,
 ) {
@@ -181,7 +181,6 @@ pub fn spawn(
                     rotation: Quat::from_rotation_y(-std::f32::consts::FRAC_PI_4),
                     scale: Vec3::new(1.025, 1.025, 1.025),
                 },
-                RenderLayers::layer(0),
                 Tile::Ground,
                 map::MapComponent,
                 NotShadowCaster,
@@ -196,7 +195,6 @@ pub fn spawn(
                     rotation: Quat::from_rotation_y(-std::f32::consts::FRAC_PI_4),
                     scale: Vec3::ONE,
                 },
-                RenderLayers::layer(0),
                 Tile::Block,
                 map::MapComponent,
             ));

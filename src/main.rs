@@ -1,6 +1,6 @@
-use std::os;
-
-use bevy::{log::*, prelude::*};
+use bevy::{
+    camera::visibility::RenderLayers, core_pipeline::tonemapping::Tonemapping, log::*, prelude::*,
+};
 use clap::{self, Parser};
 
 use crate::state::GameState;
@@ -30,12 +30,19 @@ fn main() {
     } else {
         info!("Running in client mode");
         app.add_plugins((
-            DefaultPlugins,
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Bofus".to_string(),
+                    ..default()
+                }),
+                ..default()
+            }),
             // RenetClientPlugin,
             materials::Plugin,
             exploration::Plugin,
         ))
-        .init_state::<GameState>();
+        .init_state::<GameState>()
+        .add_systems(Startup, spawn_ui_camera);
 
         #[cfg(debug_assertions)]
         app.add_plugins((
@@ -46,4 +53,16 @@ fn main() {
 
         app.run();
     }
+}
+
+fn spawn_ui_camera(mut commands: Commands) {
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 0,
+            ..default()
+        },
+        Tonemapping::None,
+        RenderLayers::layer(1),
+    ));
 }
