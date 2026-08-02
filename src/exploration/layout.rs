@@ -55,7 +55,10 @@ pub fn grid_world_bounds() -> (Vec2, Vec2) {
     // Furthest tile centres: the last column on an odd row reaches furthest in X (staggered by half
     // a tile), and the last row reaches furthest in Z.
     let min_center = Vec2::ZERO;
-    let max_center = Vec2::new((cols - 1.0) * SPACING_X + SPACING_X / 2.0, (rows - 1.0) * SPACING_Z);
+    let max_center = Vec2::new(
+        (cols - 1.0) * SPACING_X + SPACING_X / 2.0,
+        (rows - 1.0) * SPACING_Z,
+    );
     // A diamond extends half a tile past its centre in both axes.
     let half_tile = Vec2::splat(SPACING_X / 2.0);
     (min_center - half_tile, max_center + half_tile)
@@ -713,7 +716,10 @@ mod tests {
         let l = compute_layout(win, &calib);
         // Content is horizontally centered and fills the window width when width-limited.
         assert!(l.content_size.x <= win.x + EPS);
-        assert!((l.content_size.x - win.x).abs() < EPS, "expected width-limited fit");
+        assert!(
+            (l.content_size.x - win.x).abs() < EPS,
+            "expected width-limited fit"
+        );
     }
 
     #[test]
@@ -733,10 +739,22 @@ mod tests {
         for z in 0..map::chunk::SIZE_Z as i32 {
             for x in 0..map::chunk::SIZE_X as i32 {
                 let c = map::TileCoordinate::<map::tile::AbsoluteSpace>::new(x, z).to_vec();
-                assert!(c.x - diamond >= x_min - 1e-3, "tile ({x},{z}) cropped on the left");
-                assert!(c.x + diamond <= x_max + 1e-3, "tile ({x},{z}) cropped on the right");
-                assert!(c.z - diamond >= z_min - 1e-3, "tile ({x},{z}) cropped on the top");
-                assert!(c.z + diamond <= z_max + 1e-3, "tile ({x},{z}) cropped on the bottom");
+                assert!(
+                    c.x - diamond >= x_min - 1e-3,
+                    "tile ({x},{z}) cropped on the left"
+                );
+                assert!(
+                    c.x + diamond <= x_max + 1e-3,
+                    "tile ({x},{z}) cropped on the right"
+                );
+                assert!(
+                    c.z - diamond >= z_min - 1e-3,
+                    "tile ({x},{z}) cropped on the top"
+                );
+                assert!(
+                    c.z + diamond <= z_max + 1e-3,
+                    "tile ({x},{z}) cropped on the bottom"
+                );
             }
         }
     }

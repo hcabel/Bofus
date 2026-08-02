@@ -198,10 +198,39 @@ impl<'de> Deserialize<'de> for Chunk {
         #[derive(Deserialize)]
         struct FileStructure(Vec<Vec<map::Tile>>);
 
-        let mut chunk = Chunk([[map::Tile::default(); SIZE_X]; SIZE_Z]);
         let data = FileStructure::deserialize(deserializer)?;
-        for (z, row) in data.0.iter().enumerate() {
-            for (x, tile) in row.iter().enumerate() {
+
+        // Validate the file shape in debug builds so authoring mistakes surface immediately.
+        // A single `Empty` cell is fine (e.g. the staggered border), but a wrong row/column count
+        // or a fully-empty row means the map data is incomplete.
+        #[cfg(debug_assertions)]
+        {
+            use serde::de::Error as _;
+
+            if data.0.len() != SIZE_Z {
+                return Err(D::Error::custom(format!(
+                    "invalid chunk: expected {SIZE_Z} rows, found {}",
+                    data.0.len()
+                )));
+            }
+            for (z, row) in data.0.iter().enumerate() {
+                if row.len() != SIZE_X {
+                    return Err(D::Error::custom(format!(
+                        "invalid chunk: row {z} must have {SIZE_X} columns, found {}",
+                        row.len()
+                    )));
+                }
+                if row.iter().all(|tile| *tile == map::Tile::Empty) {
+                    return Err(D::Error::custom(format!(
+                        "invalid chunk: row {z} is entirely Empty (missing map data)"
+                    )));
+                }
+            }
+        }
+
+        let mut chunk = Chunk([[map::Tile::default(); SIZE_X]; SIZE_Z]);
+        for (z, row) in data.0.iter().enumerate().take(SIZE_Z) {
+            for (x, tile) in row.iter().enumerate().take(SIZE_X) {
                 chunk.0[z][x] = *tile;
             }
         }
@@ -212,5 +241,70 @@ impl<'de> Deserialize<'de> for Chunk {
 impl Default for Chunk {
     fn default() -> Self {
         Self([[map::Tile::default(); SIZE_X]; SIZE_Z])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build a chunk RON string; rows in `empty_rows` are emitted as an entire row of `Empty`.
+    fn chunk_ron(rows: usize, cols: usize, empty_rows: &[usize]) -> String {
+        let mut out = String::from("([");
+        for z in 0..rows {
+            out.push('[');
+            for x in 0..cols {
+                let tile = if empty_rows.contains(&z) {
+                    "Empty"
+                } else {
+                    "Ground"
+                };
+                out.push_str(tile);
+                if x + 1 < cols {
+                    out.push(',');
+                }
+            }
+            out.push(']');
+            if z + 1 < rows {
+                out.push(',');
+            }
+        }
+        out.push_str("])");
+        out
+    }
+
+    fn parse(ron: &str) -> Result<Chunk, ron::de::SpannedError> {
+        ron::de::from_bytes::<Chunk>(ron.as_bytes())
+    }
+
+    #[test]
+    fn valid_full_chunk_is_accepted() {
+        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X, &[])).is_ok());
+    }
+
+    #[test]
+    fn single_empty_cell_is_allowed() {
+        // A lone staggered-border Empty must NOT be rejected.
+        let mut ron = chunk_ron(SIZE_Z, SIZE_X, &[]);
+        ron = ron.replacen("[Ground,", "[Empty,", 1);
+        assert!(parse(&ron).is_ok());
+    }
+
+    #[test]
+    fn fully_empty_row_is_rejected() {
+        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X, &[0])).is_err());
+        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X, &[SIZE_Z - 1])).is_err());
+    }
+
+    #[test]
+    fn wrong_row_count_is_rejected() {
+        assert!(parse(&chunk_ron(SIZE_Z - 1, SIZE_X, &[])).is_err());
+        assert!(parse(&chunk_ron(SIZE_Z + 1, SIZE_X, &[])).is_err());
+    }
+
+    #[test]
+    fn wrong_column_count_is_rejected() {
+        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X - 1, &[])).is_err());
+        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X + 1, &[])).is_err());
     }
 }
