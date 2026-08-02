@@ -1,13 +1,23 @@
 use bevy::{
     app::Plugin as BevyPlugin,
-    asset::{AssetLoader, LoadContext, io::Reader},
-    camera::visibility::RenderLayers,
+    asset::{AssetLoader, LoadContext, RenderAssetUsages, io::Reader},
+    camera::{RenderTarget, ScalingMode, visibility::RenderLayers},
+    core_pipeline::tonemapping::Tonemapping,
     prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
-use crate::{exploration, map, materials::grid::GridMaterial, shared::player, state::GameState};
+use crate::{
+    exploration::layout::{self, ExplorationAssets},
+    map,
+    materials::{grid::GridMaterial, player_shadow::PlayerShadowMaterial},
+    shared::player::{self, PLAYER_SIZES},
+    state::GameState,
+};
+
+const UI_RENDER_LAYER: RenderLayers = RenderLayers::layer(1);
 
 #[derive(SubStates, Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[source(GameState = GameState::Loading)]
@@ -190,12 +200,21 @@ pub fn prepare_spawning(
     queue.pending_tiles = pending;
 }
 
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct MyRoundGizmos;
+
 pub fn process_spawning(
     mut commands: Commands,
     mut queue: ResMut<SpawningQueue>,
     mut loading_data: ResMut<Data>,
     map_handles: Res<map::Handles>,
     mut next_phase: ResMut<NextState<Phase>>,
+    mut assets_meshes: ResMut<Assets<Mesh>>,
+    assets_save_file: Res<Assets<SaveFile>>,
+    mut assets_materials: ResMut<Assets<StandardMaterial>>,
+    mut assets_player_shadow_materials: ResMut<Assets<PlayerShadowMaterial>>,
+    mut image_assets: ResMut<Assets<Image>>,
+    mut gizmos: Gizmos<MyRoundGizmos>,
 ) {
     // We give this system a maximum of 10 milliseconds to do work.
     // 60 FPS means we have 16.6ms per frame total. 10ms leaves room for rendering and other systems.
@@ -212,62 +231,150 @@ pub fn process_spawning(
                 map::TileCoordinate::new(x as i32, z as i32).to_vec(),
             );
         } else {
-            info!("Finished spawning tiles. Triggering final elements...");
-
-            let bg_handle = loading_data.map_background.clone().unwrap();
-            commands.spawn((
-                ImageNode::new(bg_handle),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::ZERO,
-                    bottom: Val::ZERO,
-                    left: Val::ZERO,
-                    right: Val::ZERO,
-                    ..default()
-                },
-                RenderLayers::layer(1),
-                map::MapComponent,
-            ));
-            // Sky light
-            commands.insert_resource(GlobalAmbientLight {
-                color: Color::WHITE,
-                brightness: 500.0,
-                ..default()
-            });
-            // Sun light
-            commands.spawn((
-                DirectionalLight {
-                    illuminance: 20_000.0,
-                    shadow_maps_enabled: true,
-                    ..default()
-                },
-                Transform {
-                    translation: Vec3::new(0.0, 2.0, 0.0),
-                    rotation: Quat::from_euler(
-                        EulerRot::YXZ,
-                        std::f32::consts::FRAC_PI_4 * 3.0,
-                        -std::f32::consts::FRAC_PI_4,
-                        0.0,
-                    ),
-                    ..default()
-                },
-                // bevy::pbr::CascadeShadowConfig::default(),
-            ));
-
-            commands.trigger(exploration::SpawnMainCharacterEvent);
-            commands.trigger(exploration::SpawnIsometricCameraEvent);
-
-            loading_data.finalize_timer = Some(Timer::from_seconds(1.0, TimerMode::Once));
-            next_phase.set(Phase::Finalize);
-            return;
+            break;
         }
     }
-    info!(
-        "Processed {} tiles in {:?}. {} remaining.",
+
+    debug!(
+        "Entity spawned {}/{}",
         before_count - queue.pending_tiles.len(),
-        start_time.elapsed(),
         queue.pending_tiles.len()
     );
+    if !queue.pending_tiles.is_empty() {
+        return;
+    }
+    info!("Finished spawning tiles. Triggering final elements...");
+
+    // WORLD RENDER TARGET ////////////////////////////////////////////////////////////////////
+
+    // The 3D world is drawn into this transparent texture; the exploration UI then composites it
+    // over the background painting (see `exploration::layout`). Its resolution matches the content
+    // aspect ratio so the isometric tiles are never squished.
+    let render_size = layout::render_target_size();
+    let mut world_rendering_target = Image::new_fill(
+        Extent3d {
+            width: render_size.x,
+            height: render_size.y,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 0],
+        TextureFormat::Bgra8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    world_rendering_target.texture_descriptor.usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+    let image_handle = image_assets.add(world_rendering_target);
+
+    // Hand the render target + background painting to the exploration layout, which builds the
+    // layered UI on `OnEnter(GameState::Exploration)`.
+    commands.insert_resource(ExplorationAssets {
+        world_render: image_handle.clone(),
+        background: loading_data.map_background.clone().unwrap(),
+        overlay: None,
+    });
+
+    // PLAYER ////////////////////////////////////////////////////////////////////////////////////
+
+    let player_position = assets_save_file
+        .get(loading_data.save_handle.as_ref().unwrap())
+        .expect("Save file should be loaded at this point")
+        .player_position;
+    let player_world_position = player_position.to_chunk().center(); //..to_vec();
+    commands
+        .spawn((
+            Mesh3d(assets_meshes.add(Cuboid::new(PLAYER_SIZES.x, PLAYER_SIZES.y, PLAYER_SIZES.z))),
+            MeshMaterial3d(assets_materials.add(Color::srgb(0.8, 0.7, 0.6))),
+            Transform::from_translation(Vec3::new(
+                player_world_position.x,
+                PLAYER_SIZES.y / 2.0,
+                player_world_position.z,
+            )),
+            // player,
+            // RaycastMesh::<()>::default(),
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Mesh3d(assets_meshes.add(Plane3d::new(
+                    Vec3::Y,
+                    Vec2::new(PLAYER_SIZES.x * 2.0, PLAYER_SIZES.z * 2.0),
+                ))),
+                Transform::from_translation(Vec3::new(0.0, -(PLAYER_SIZES.y / 2.0), 0.0)),
+                MeshMaterial3d(assets_player_shadow_materials.add(PlayerShadowMaterial {})),
+            ));
+        });
+
+    // 3D WOLRD ////////////////////////////////////////////////////////////////////////////////////
+
+    #[cfg(debug_assertions)]
+    {
+        gizmo().sphere(
+            player_position.to_chunk().center(),
+            0.1,
+            Color::srgb(0.8, 0.7, 0.6),
+        );
+    }
+
+    // Camera
+    commands
+        .spawn((
+            Transform {
+                translation: player_position.to_chunk().center(),
+                rotation: Quat::from_rotation_x(-layout::CAMERA_PITCH_RAD),
+                ..default()
+            },
+            Visibility::Inherited,
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Camera3d::default(),
+                Camera {
+                    clear_color: ClearColorConfig::Custom(Color::NONE),
+                    order: -1, // Render before the UI camera
+                    ..default()
+                },
+                Projection::Orthographic(OrthographicProjection {
+                    scaling_mode: ScalingMode::Fixed {
+                        width: layout::world_view_size().x,
+                        height: layout::world_view_size().y,
+                    },
+                    ..OrthographicProjection::default_2d()
+                }),
+                Tonemapping::None,
+                Transform::from_translation(Vec3::new(0.0, 0.0, -10.0)),
+                RenderTarget::Image(image_handle.clone().into()),
+            ));
+        });
+
+    // Sky light
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::WHITE,
+        brightness: 500.0,
+        ..default()
+    });
+    // Sun light
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 20_000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform {
+            translation: Vec3::new(0.0, 2.0, 0.0),
+            rotation: Quat::from_euler(
+                EulerRot::YXZ,
+                std::f32::consts::FRAC_PI_4 * 3.0,
+                -std::f32::consts::FRAC_PI_4,
+                0.0,
+            ),
+            ..default()
+        },
+    ));
+
+    // For some reason, the assets wont appear imediately, so I make a small delay to unsure
+    // everything is on screen when the loading screen disappears
+    loading_data.finalize_timer = Some(Timer::from_seconds(1.0, TimerMode::Once));
+    next_phase.set(Phase::Finalize);
 }
 
 pub fn wait_finalize(
@@ -300,13 +407,13 @@ pub fn setup_ui(mut commands: Commands) {
             ZIndex(999),
             BackgroundColor(Color::BLACK),
             UiRoot,
-            RenderLayers::layer(1),
+            UI_RENDER_LAYER,
         ))
         .with_children(|parent| {
             parent.spawn((
                 Text("Entering World...".to_string()),
                 TextColor(Color::WHITE),
-                RenderLayers::layer(1),
+                UI_RENDER_LAYER,
             ));
         });
 }

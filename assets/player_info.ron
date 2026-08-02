@@ -14,8 +14,8 @@
         ),
     ),
     player_position: (
-        x: 0,
-        z: 0,
+        x: 5,
+        z: 10,
         state: (),
     ),
 )
