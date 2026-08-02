@@ -174,7 +174,7 @@ pub fn prepare_spawning(
     commands.insert_resource(map::Handles {
         ground_material: tile_materials.add(GridMaterial {
             color: LinearRgba::new(0.1, 0.1, 0.1, 1.0),
-            thickness: 0.05,
+            thickness: 0.025,
         }),
         ground_mesh: meshes.add(Plane3d::new(
             Vec3::Y,
@@ -319,7 +319,7 @@ pub fn process_spawning(
     commands
         .spawn((
             Transform {
-                translation: player_position.to_chunk().center(),
+                translation: layout::camera_focus(player_position.to_chunk().center()),
                 rotation: Quat::from_rotation_x(-layout::CAMERA_PITCH_RAD),
                 ..default()
             },
