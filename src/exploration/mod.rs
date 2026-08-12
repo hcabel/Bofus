@@ -4,8 +4,8 @@ use bevy::{
 };
 
 use super::loading;
+use crate::shared::map;
 use crate::state::GameState;
-use crate::{loading::MyRoundGizmos, shared::map};
 
 pub mod layout;
 
@@ -25,20 +25,23 @@ impl BevyPlugin for Plugin {
                 layout::spawn_exploration_ui,
             )
             .add_systems(
+                Update,
+                (layout::update_layout, layout::update_handle_opacity)
+                    .run_if(in_state(GameState::Exploration)),
+            )
+            .add_systems(
                 OnExit(GameState::Exploration),
                 layout::despawn_exploration_ui,
-            )
-            .init_gizmo_group::<MyRoundGizmos>()
-            .add_systems(
-                Update,
-                (
-                    layout::debug_input,
-                    layout::update_layout,
-                    layout::update_handle_opacity,
-                    layout::update_debug,
-                )
-                    .chain()
-                    .run_if(in_state(GameState::Exploration)),
             );
+
+        #[cfg(debug_assertions)]
+        app.init_gizmo_group::<map::debug::MapGizmos>().add_systems(
+            Update,
+            (
+                map::debug::draw_player_chunk_gizmo,
+                map::debug::draw_player_tile_gizmo,
+            )
+                .run_if(in_state(GameState::Exploration)),
+        );
     }
 }

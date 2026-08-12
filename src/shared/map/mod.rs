@@ -1,10 +1,8 @@
+#![allow(dead_code)]
+
 use crate::materials::grid::GridMaterial;
-// use crate::player::MainPlayer;
-use anyhow::Context;
 use bevy::math::Vec3;
 use bevy::prelude::*;
-// use bevy::window::PrimaryWindow;
-// use bevy_mod_raycast::prelude::Raycast;
 
 pub mod chunk;
 pub mod tile;
@@ -14,19 +12,16 @@ pub mod debug;
 
 pub use chunk::Chunk;
 pub use chunk::ChunkCoordinate;
+pub use tile::Coordinate as TileCoordinate;
 pub use tile::Tile;
-pub use tile::TileCoordinate;
 
 const MIN_CHUNK_X: i32 = -3;
-const MIN_CHUNK_Y: i32 = -6;
+const MIN_CHUNK_Z: i32 = -6;
 const MAX_CHUNK_X: i32 = 5;
-const MAX_CHUNK_Y: i32 = 1;
-
-pub const ARRAY_OFFSET_X: i32 = -MIN_CHUNK_X;
-pub const ARRAY_OFFSET_Y: i32 = -MIN_CHUNK_Y;
+const MAX_CHUNK_Z: i32 = 1;
 
 pub const SIZE_X: usize = (MAX_CHUNK_X - MIN_CHUNK_X + 1) as usize;
-pub const SIZE_Z: usize = (MAX_CHUNK_Y - MIN_CHUNK_Y + 1) as usize;
+pub const SIZE_Z: usize = (MAX_CHUNK_Z - MIN_CHUNK_Z + 1) as usize;
 
 #[derive(Component)]
 pub struct MapComponent;
@@ -37,13 +32,13 @@ pub struct CurrentChunk {
     pub background: Handle<Image>,
 }
 
-#[derive(Resource)]
-pub struct PreLoadedChunk {
-    top: Option<CurrentChunk>,
-    bottom: Option<CurrentChunk>,
-    right: Option<CurrentChunk>,
-    left: Option<CurrentChunk>,
-}
+// #[derive(Resource)]
+// pub struct PreLoadedChunk {
+//     top: Option<CurrentChunk>,
+//     bottom: Option<CurrentChunk>,
+//     right: Option<CurrentChunk>,
+//     left: Option<CurrentChunk>,
+// }
 
 #[derive(Resource, Default)]
 pub struct Handles {
@@ -51,51 +46,50 @@ pub struct Handles {
     pub ground_mesh: Handle<Mesh>,
     pub block_material: Handle<StandardMaterial>,
     pub block_mesh: Handle<Mesh>,
-    pub background_material: Handle<StandardMaterial>,
 }
 
-pub fn load_chunk(
-    mut commands: Commands,
-    asset_server: &Res<AssetServer>,
-    chunk_coordinates: ChunkCoordinate,
-) -> CurrentChunk {
-    let current_chunk = chunk::load(chunk_coordinates, &asset_server)
-        .context("Failed to load current chunk. Player might be out of bounds.")
-        .unwrap();
-    let right_chunk = chunk::load(
-        ChunkCoordinate::new(chunk_coordinates.x + 1, chunk_coordinates.z),
-        &asset_server,
-    );
-    let left_chunk = chunk::load(
-        ChunkCoordinate::new(chunk_coordinates.x - 1, chunk_coordinates.z),
-        &asset_server,
-    );
-    let down_chunk = chunk::load(
-        ChunkCoordinate::new(chunk_coordinates.x, chunk_coordinates.z + 1),
-        &asset_server,
-    );
-    let bottom_chunk = chunk::load(
-        ChunkCoordinate::new(chunk_coordinates.x, chunk_coordinates.z - 1),
-        &asset_server,
-    );
-    commands.insert_resource(current_chunk.clone());
-    commands.insert_resource(PreLoadedChunk {
-        top: down_chunk.ok(),
-        bottom: bottom_chunk.ok(),
-        right: right_chunk.ok(),
-        left: left_chunk.ok(),
-    });
-    current_chunk
-}
+// pub fn load_nearby_chunk(
+//     mut commands: Commands,
+//     asset_server: &Res<AssetServer>,
+//     chunk_coordinates: ChunkCoordinate,
+// ) -> CurrentChunk {
+//     let current_chunk = chunk::load(chunk_coordinates, &asset_server)
+//         .context("Failed to load current chunk. Player might be out of bounds.")
+//         .unwrap();
+//     let right_chunk = chunk::load(
+//         ChunkCoordinate::new(chunk_coordinates.x + 1, chunk_coordinates.z),
+//         &asset_server,
+//     );
+//     let left_chunk = chunk::load(
+//         ChunkCoordinate::new(chunk_coordinates.x - 1, chunk_coordinates.z),
+//         &asset_server,
+//     );
+//     let down_chunk = chunk::load(
+//         ChunkCoordinate::new(chunk_coordinates.x, chunk_coordinates.z + 1),
+//         &asset_server,
+//     );
+//     let bottom_chunk = chunk::load(
+//         ChunkCoordinate::new(chunk_coordinates.x, chunk_coordinates.z - 1),
+//         &asset_server,
+//     );
+//     commands.insert_resource(current_chunk.clone());
+//     commands.insert_resource(PreLoadedChunk {
+//         top: down_chunk.ok(),
+//         bottom: bottom_chunk.ok(),
+//         right: right_chunk.ok(),
+//         left: left_chunk.ok(),
+//     });
+//     current_chunk
+// }
 
-pub fn setup(
+pub fn init_handles(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut tile_materials: ResMut<Assets<GridMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     // create map materials and meshes
-    let half_tile_size = tile::SIZE / 2.0;
+    let half_tile_size = tile::EDGE_LENGTH / 2.0;
     commands.insert_resource(Handles {
         ground_material: tile_materials.add(GridMaterial {
             color: LinearRgba::new(0.1, 0.1, 0.1, 1.0),
@@ -109,7 +103,7 @@ pub fn setup(
             base_color: Color::srgb(0.25, 0.25, 0.25),
             ..default()
         }),
-        block_mesh: meshes.add(Cuboid::new(tile::SIZE, 0.5, tile::SIZE)),
+        block_mesh: meshes.add(Cuboid::new(tile::EDGE_LENGTH, 0.5, tile::EDGE_LENGTH)),
         ..default()
     });
 }

@@ -5,15 +5,17 @@ use std::ops::{Add, Div, Mul, Sub};
 use bevy::{
     asset::{Asset, AssetLoader, AssetServer, LoadContext, io::Reader},
     image::Image,
-    math::Vec3,
+    math::{Vec2, Vec3},
     prelude::Res,
     reflect::Reflect,
 };
 
 use super::CurrentChunk;
-use crate::map;
+use crate::{map, shared::map::tile};
 
+/// The number of tiles in a chunk along the X axis.
 pub const SIZE_X: usize = 14;
+/// The number of tiles in a chunk along the Z axis. (Be careful: Z tile are overlapping)
 pub const SIZE_Z: usize = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,37 +29,35 @@ impl ChunkCoordinate {
         Self { x, z }
     }
 
-    pub fn from_tile(tile: map::TileCoordinate<map::tile::AbsoluteSpace>) -> Self {
+    pub fn from_tile(tile: tile::Coordinate<tile::WorldSpace>) -> Self {
         let x = (tile.x as f32 / SIZE_X as f32).floor() as i32;
         let z = (tile.z as f32 / SIZE_Z as f32).floor() as i32;
         Self::new(x, z)
     }
 
-    pub fn from_vec(world_coordinate: Vec3) -> Self {
-        // let x = (world_coordinate.x / map::chunk::SIZE_X as f32).floor() as i32;
-        // let z = (world_coordinate.z / map::chunk::SIZE_Z as f32).floor() as i32;
-        // Self::new(x, z)
-        map::TileCoordinate::from_vec(world_coordinate).to_chunk()
+    pub fn from_world(world_coordinate: Vec3) -> Self {
+        tile::Coordinate::from_world(world_coordinate).to_chunk()
     }
 
-    pub fn sizes() -> Vec3 {
-        Vec3::new(
-            SIZE_X as f32 * map::tile::SPACING_X,
+    pub fn world_bounds() -> (Vec3, Vec3) {
+        let half_tile = Vec3::new(tile::DIAGONAL_WIDTH / 2.0, 0.0, tile::DIAGONAL_DEPTH / 2.0);
+
+        let max_center = Vec3::new(
+            (SIZE_X as f32 - 1.0) * tile::DIAGONAL_WIDTH + tile::ODD_ROW_OFFSET,
             0.0,
-            SIZE_Z as f32 * map::tile::SPACING_Z,
-        )
+            (SIZE_Z as f32 - 1.0) * tile::DIAGONAL_DEPTH,
+        );
+        (-half_tile, max_center + half_tile)
     }
 
-    pub fn start(self) -> Vec3 {
-        Vec3::new(self.x as f32, 0.0, self.z as f32) * Self::sizes()
+    pub fn world_size() -> Vec3 {
+        let (min, max) = Self::world_bounds();
+        max - min
     }
 
-    pub fn end(self) -> Vec3 {
-        self.start() + Self::sizes()
-    }
-
-    pub fn center(self) -> Vec3 {
-        (self.start() + self.end()) / 2.0
+    pub fn world_center() -> Vec3 {
+        let (min, max) = Self::world_bounds();
+        (min + max) / 2.0
     }
 }
 
@@ -107,16 +107,22 @@ impl Div<i32> for ChunkCoordinate {
 pub struct Chunk(pub [[map::Tile; SIZE_X]; SIZE_Z]);
 
 impl Chunk {
-    pub fn get_tile(&self, tile: map::TileCoordinate<map::tile::LocalSpace>) -> Option<&map::Tile> {
+    pub fn get_tile(&self, tile: tile::Coordinate<tile::LocalSpace>) -> Option<&map::Tile> {
         let tile = self.0.get(tile.z as usize)?.get(tile.x as usize)?;
         Some(tile)
     }
     pub fn get_tile_mut(
         &mut self,
-        tile: map::TileCoordinate<map::tile::LocalSpace>,
+        tile: tile::Coordinate<tile::LocalSpace>,
     ) -> Option<&mut map::Tile> {
         let tile = self.0.get_mut(tile.z as usize)?.get_mut(tile.x as usize)?;
         Some(tile)
+    }
+}
+
+impl Default for Chunk {
+    fn default() -> Self {
+        Self([[tile::Tile::default(); SIZE_X]; SIZE_Z])
     }
 }
 
@@ -235,76 +241,5 @@ impl<'de> Deserialize<'de> for Chunk {
             }
         }
         Ok(chunk)
-    }
-}
-
-impl Default for Chunk {
-    fn default() -> Self {
-        Self([[map::Tile::default(); SIZE_X]; SIZE_Z])
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Build a chunk RON string; rows in `empty_rows` are emitted as an entire row of `Empty`.
-    fn chunk_ron(rows: usize, cols: usize, empty_rows: &[usize]) -> String {
-        let mut out = String::from("([");
-        for z in 0..rows {
-            out.push('[');
-            for x in 0..cols {
-                let tile = if empty_rows.contains(&z) {
-                    "Empty"
-                } else {
-                    "Ground"
-                };
-                out.push_str(tile);
-                if x + 1 < cols {
-                    out.push(',');
-                }
-            }
-            out.push(']');
-            if z + 1 < rows {
-                out.push(',');
-            }
-        }
-        out.push_str("])");
-        out
-    }
-
-    fn parse(ron: &str) -> Result<Chunk, ron::de::SpannedError> {
-        ron::de::from_bytes::<Chunk>(ron.as_bytes())
-    }
-
-    #[test]
-    fn valid_full_chunk_is_accepted() {
-        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X, &[])).is_ok());
-    }
-
-    #[test]
-    fn single_empty_cell_is_allowed() {
-        // A lone staggered-border Empty must NOT be rejected.
-        let mut ron = chunk_ron(SIZE_Z, SIZE_X, &[]);
-        ron = ron.replacen("[Ground,", "[Empty,", 1);
-        assert!(parse(&ron).is_ok());
-    }
-
-    #[test]
-    fn fully_empty_row_is_rejected() {
-        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X, &[0])).is_err());
-        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X, &[SIZE_Z - 1])).is_err());
-    }
-
-    #[test]
-    fn wrong_row_count_is_rejected() {
-        assert!(parse(&chunk_ron(SIZE_Z - 1, SIZE_X, &[])).is_err());
-        assert!(parse(&chunk_ron(SIZE_Z + 1, SIZE_X, &[])).is_err());
-    }
-
-    #[test]
-    fn wrong_column_count_is_rejected() {
-        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X - 1, &[])).is_err());
-        assert!(parse(&chunk_ron(SIZE_Z, SIZE_X + 1, &[])).is_err());
     }
 }

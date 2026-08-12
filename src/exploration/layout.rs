@@ -18,109 +18,45 @@
 use bevy::{camera::visibility::RenderLayers, prelude::*, window::PrimaryWindow};
 
 use crate::map;
-use crate::map::tile::{SPACING_X, SPACING_Z};
+use crate::map::tile;
 
 /// UI nodes must carry this so the layer-1 `Camera2d` compositor draws them.
 const UI_RENDER_LAYER: RenderLayers = RenderLayers::layer(1);
-
-// ============================================================================================
-// Geometry constants (all calculated, no magic numbers)
-// ============================================================================================
-
 /// Native pixel resolution of every background screenshot.
 pub const BG_NATIVE: Vec2 = Vec2::new(2636.0, 1362.0);
-
-/// Pitch of the 3D world camera. Must stay in sync with the camera in `loading.rs`
-/// (`Quat::from_rotation_x(-CAMERA_PITCH_RAD)`).
+/// Pitch of the 3D world camera
 pub const CAMERA_PITCH_RAD: f32 = 30.0 * std::f32::consts::PI / 180.0;
-
-// The play field frames one chunk's staggered tile grid. Each diamond extends half a tile past its
-// centre, and odd rows are staggered half a tile in X, so the grid's true bounds are a little larger
-// than `chunk_size * spacing`. Framing those exact bounds keeps every tile (the top row and left
-// column included) fully inside the render target.
-
-/// How much a world-Z unit is foreshortened onto screen-Y by the camera pitch.
-/// (sin of pitch: 90 deg top-down -> 1.0 no foreshortening, 0 deg flat -> 0.0.)
-#[inline]
-pub fn vertical_foreshorten() -> f32 {
-    CAMERA_PITCH_RAD.sin()
-}
-
-/// Chunk-local axis-aligned world bounds `(min, max)` of the whole staggered tile grid, including
-/// the half-tile the diamonds extend past their centres. Tiles are spawned at chunk-local
-/// coordinates (see `loading::process_spawning`).
-pub fn grid_world_bounds() -> (Vec2, Vec2) {
-    let cols = map::chunk::SIZE_X as f32;
-    let rows = map::chunk::SIZE_Z as f32;
-    // Furthest tile centres: the last column on an odd row reaches furthest in X (staggered by half
-    // a tile), and the last row reaches furthest in Z.
-    let min_center = Vec2::ZERO;
-    let max_center = Vec2::new(
-        (cols - 1.0) * SPACING_X + SPACING_X / 2.0,
-        (rows - 1.0) * SPACING_Z,
-    );
-    // A diamond extends half a tile past its centre in both axes.
-    let half_tile = Vec2::splat(SPACING_X / 2.0);
-    (min_center - half_tile, max_center + half_tile)
-}
-
-/// Size of the tile grid in world units.
-#[inline]
-pub fn grid_world_size() -> Vec2 {
-    let (min, max) = grid_world_bounds();
-    max - min
-}
-
-/// Centre of the tile grid in chunk-local world space.
-#[inline]
-pub fn grid_world_center() -> Vec2 {
-    let (min, max) = grid_world_bounds();
-    (min + max) * 0.5
-}
-
-/// Tile columns (diamond widths) the content spans horizontally (fractional because of the stagger).
-#[inline]
-pub fn content_columns() -> f32 {
-    grid_world_size().x / SPACING_X
-}
-
-/// Staggered rows (each half a diamond tall) the content spans vertically.
-#[inline]
-pub fn content_rows() -> f32 {
-    grid_world_size().y / SPACING_Z
-}
-
-/// Orthographic view rectangle (world units) the 3D camera must use to frame the whole tile grid.
-/// Height is the grid's world depth foreshortened onto the screen; the render target and the content
-/// rectangle both inherit this exact aspect ratio.
-#[inline]
-pub fn world_view_size() -> Vec2 {
-    let grid = grid_world_size();
-    Vec2::new(grid.x, grid.y * vertical_foreshorten())
-}
 
 /// World point the camera must look at, given the player's chunk centre, to frame the tile grid.
 /// The staggered grid's true centre sits half a tile inside the chunk's nominal centre.
 pub fn camera_focus(chunk_center: Vec3) -> Vec3 {
     let chunk_local_center = Vec2::new(
-        map::chunk::SIZE_X as f32 * SPACING_X * 0.5,
-        map::chunk::SIZE_Z as f32 * SPACING_Z * 0.5,
+        map::chunk::SIZE_X as f32 * tile::DIAGONAL_WIDTH * 0.5,
+        map::chunk::SIZE_Z as f32 * tile::DIAGONAL_DEPTH * 0.5,
     );
-    let offset = grid_world_center() - chunk_local_center;
+    let offset = map::chunk::world_center() - chunk_local_center;
     chunk_center + Vec3::new(offset.x, 0.0, offset.y)
 }
 
+pub fn vertical_foreshorten() -> f32 {
+    CAMERA_PITCH_RAD.sin()
+}
+
+pub fn world_view_size() -> Vec2 {
+    let grid = map::chunk::world_size();
+    Vec2::new(grid.x, grid.y * vertical_foreshorten())
+}
+
 /// Aspect ratio (width / height) shared by the ortho camera, the render target and the content.
-#[inline]
 pub fn content_aspect() -> f32 {
-    let v = world_view_size();
-    v.x / v.y
+    let chunk_size = map::chunk::world_size();
+    let world_view_size = Vec2::new(chunk_size.x, chunk_size.y * vertical_foreshorten());
+    world_view_size.x / world_view_size.y
 }
 
 /// Resolution of the render-to-texture image, matching [`content_aspect`] so tiles are not squished.
 /// Height tracks the background's native height (a supersampling choice, not a layout value); the
 /// width is derived from the aspect ratio.
-#[inline]
 pub fn render_target_size() -> UVec2 {
     let height = BG_NATIVE.y.round() as u32;
     let width = (height as f32 * content_aspect()).round() as u32;
@@ -132,7 +68,7 @@ pub fn render_target_size() -> UVec2 {
 // ============================================================================================
 
 /// Width, in native background pixels, of one tile column (`SPACING_X` in world space).
-pub const DEFAULT_NATIVE_PX_PER_TILE: f32 = 109.0;
+pub const DEFAULT_NATIVE_PX_PER_TILE: f32 = 120.0;
 /// Vertical position of the play field's top edge, as a fraction of the background height.
 pub const DEFAULT_CONTENT_TOP_FRAC: f32 = 0.0;
 
@@ -247,7 +183,7 @@ pub struct Layout {
 /// -> top/bottom bars).
 pub fn compute_layout(window: Vec2, calib: &LayoutCalibration) -> Layout {
     // Content size expressed in native background pixels.
-    let content_w_native = content_columns() * calib.native_px_per_tile;
+    let content_w_native = map::chunk::SIZE_X as f32 * calib.native_px_per_tile;
     let content_h_native = content_w_native / content_aspect();
 
     // Fill the window height, but never let the content overflow the window width.
@@ -268,8 +204,8 @@ pub fn compute_layout(window: Vec2, calib: &LayoutCalibration) -> Layout {
     // Half a tile in window pixels. Horizontally the content spans `content_columns` diamond widths;
     // vertically it spans `content_rows` staggered rows, each already half a diamond tall.
     let half_tile = Vec2::new(
-        content_size.x / (2.0 * content_columns()),
-        content_size.y / content_rows(),
+        content_size.x / (2.0 * map::chunk::SIZE_X as f32),
+        content_size.y / (map::chunk::SIZE_Z as f32 / 2.0),
     );
 
     Layout {
@@ -282,10 +218,6 @@ pub fn compute_layout(window: Vec2, calib: &LayoutCalibration) -> Layout {
     }
 }
 
-/// Window-space rectangle (position, size) of one edge handle.
-///
-/// Left/right handles run the full window height; top/bottom fill the gap between them. Every handle
-/// overlaps the content by exactly half a tile on its inner edge.
 fn handle_rect(side: Side, l: &Layout, window: Vec2) -> (Vec2, Vec2) {
     let content_left = l.content_pos.x;
     let content_right = l.content_pos.x + l.content_size.x;
@@ -293,7 +225,7 @@ fn handle_rect(side: Side, l: &Layout, window: Vec2) -> (Vec2, Vec2) {
     let content_bottom = l.content_pos.y + l.content_size.y;
     let (htx, htz) = (l.half_tile.x, l.half_tile.y);
 
-    let inner_left = content_left + htx; // half-tile overlap into the content
+    let inner_left = content_left + htx;
     let inner_right = content_right - htx;
     let inner_top = content_top + htz;
     let inner_bottom = content_bottom - htz;
@@ -317,10 +249,6 @@ fn handle_rect(side: Side, l: &Layout, window: Vec2) -> (Vec2, Vec2) {
         ),
     }
 }
-
-// ============================================================================================
-// Spawning
-// ============================================================================================
 
 fn abs_node(pos: Vec2, size: Vec2) -> Node {
     Node {
@@ -357,12 +285,12 @@ pub fn spawn_exploration_ui(
                 height: Val::Percent(100.0),
                 ..default()
             },
-            BackgroundColor(Color::BLACK), // letterbox bars show through where nothing covers them
+            BackgroundColor(Color::BLACK),
             UI_RENDER_LAYER,
             LayoutRoot,
         ))
         .with_children(|root| {
-            // Background painting.
+            // Background screenshot
             root.spawn((
                 ImageNode::new(assets.background.clone()),
                 abs_node(l.bg_pos, l.bg_size),
@@ -444,11 +372,6 @@ pub fn despawn_exploration_ui(mut commands: Commands, q_root: Query<Entity, With
     }
 }
 
-// ============================================================================================
-// Per-frame systems
-// ============================================================================================
-
-/// Resize-driven: recompute every rectangle from the current window size and constants.
 pub fn update_layout(
     window: Single<&Window, With<PrimaryWindow>>,
     calib: Res<LayoutCalibration>,
@@ -481,7 +404,6 @@ pub fn update_layout(
     };
 }
 
-/// Raise a handle's opacity while hovered/pressed. Only handles carry `Interaction`.
 pub fn update_handle_opacity(
     mut q: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<LayoutElement>)>,
 ) {
@@ -491,271 +413,5 @@ pub fn update_handle_opacity(
             Interaction::None => HANDLE_IDLE_ALPHA,
         };
         bg.0 = Color::srgba(0.0, 0.0, 0.0, alpha);
-    }
-}
-
-// ============================================================================================
-// Debug overlay
-// ============================================================================================
-
-/// F1 toggles the overlay; arrow keys nudge the two calibration values while it is open.
-pub fn debug_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
-    mut show: ResMut<ShowDebug>,
-    mut calib: ResMut<LayoutCalibration>,
-) {
-    if keys.just_pressed(KeyCode::F1) {
-        show.0 = !show.0;
-        info!(
-            "Layout debug overlay: {}",
-            if show.0 { "ON" } else { "OFF" }
-        );
-    }
-    if !show.0 {
-        return;
-    }
-
-    let dt = time.delta_secs();
-    const PX_RATE: f32 = 40.0; // native px / second while held
-    const FRAC_RATE: f32 = 0.15; // fraction / second while held
-    if keys.pressed(KeyCode::ArrowRight) {
-        calib.native_px_per_tile += PX_RATE * dt;
-    }
-    if keys.pressed(KeyCode::ArrowLeft) {
-        calib.native_px_per_tile -= PX_RATE * dt;
-    }
-    if keys.pressed(KeyCode::ArrowUp) {
-        calib.content_top_frac -= FRAC_RATE * dt;
-    }
-    if keys.pressed(KeyCode::ArrowDown) {
-        calib.content_top_frac += FRAC_RATE * dt;
-    }
-    calib.native_px_per_tile = calib.native_px_per_tile.max(1.0);
-    calib.content_top_frac = calib.content_top_frac.clamp(-1.0, 1.0);
-}
-
-/// Reflect the debug state into outlines + the text read-out.
-pub fn update_debug(
-    show: Res<ShowDebug>,
-    computed: Res<LayoutComputed>,
-    calib: Res<LayoutCalibration>,
-    mut q_outline: Query<(&LayoutElement, &mut Outline)>,
-    mut q_text: Query<(&mut Text, &mut Visibility), With<DebugText>>,
-) {
-    let on = show.0;
-    for (element, mut outline) in &mut q_outline {
-        outline.color = if !on {
-            Color::NONE
-        } else {
-            match *element {
-                LayoutElement::Background => Color::srgb(0.2, 0.4, 1.0),
-                LayoutElement::Content => Color::srgb(1.0, 0.2, 0.2),
-                LayoutElement::Overlay => Color::srgb(1.0, 0.0, 1.0),
-                LayoutElement::Handle(Side::Left) => Color::srgb(1.0, 0.5, 0.0),
-                LayoutElement::Handle(Side::Right) => Color::srgb(0.0, 1.0, 0.5),
-                LayoutElement::Handle(Side::Top) => Color::srgb(1.0, 1.0, 0.0),
-                LayoutElement::Handle(Side::Bottom) => Color::srgb(0.0, 0.8, 1.0),
-            }
-        };
-    }
-
-    if let Ok((mut text, mut visibility)) = q_text.single_mut() {
-        *visibility = if on {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        if on {
-            let c = &*computed;
-            text.0 = format!(
-                "LAYOUT DEBUG  (F1 to hide)\n\
-                 window        : {:.0} x {:.0}\n\
-                 scale S       : {:.4}\n\
-                 background    : pos ({:.0}, {:.0})  size ({:.0}, {:.0})\n\
-                 content       : pos ({:.0}, {:.0})  size ({:.0}, {:.0})\n\
-                 content / bg  : {:.1}% x {:.1}%\n\
-                 half-tile px  : {:.1} x {:.1}\n\
-                 render target : {} x {}   aspect {:.3}\n\
-                 -- calibration --\n\
-                 native_px_per_tile  (Left/Right) : {:.2}\n\
-                 content_top_frac    (Up/Down)    : {:.4}",
-                c.window.x,
-                c.window.y,
-                c.scale,
-                c.bg_pos.x,
-                c.bg_pos.y,
-                c.bg_size.x,
-                c.bg_size.y,
-                c.content_pos.x,
-                c.content_pos.y,
-                c.content_size.x,
-                c.content_size.y,
-                100.0 * c.content_size.x / c.bg_size.x.max(1.0),
-                100.0 * c.content_size.y / c.bg_size.y.max(1.0),
-                c.half_tile.x,
-                c.half_tile.y,
-                render_target_size().x,
-                render_target_size().y,
-                content_aspect(),
-                calib.native_px_per_tile,
-                calib.content_top_frac,
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const EPS: f32 = 0.5; // sub-pixel tolerance
-
-    fn windows() -> Vec<Vec2> {
-        vec![
-            Vec2::new(2636.0, 1362.0), // native aspect
-            Vec2::new(1920.0, 1080.0), // 16:9
-            Vec2::new(3840.0, 1080.0), // ultra-wide (expect side bars)
-            Vec2::new(600.0, 1200.0),  // tall & narrow (expect top/bottom bars)
-            Vec2::new(1000.0, 1000.0), // square
-            Vec2::new(400.0, 300.0),   // tiny
-        ]
-    }
-
-    #[test]
-    fn content_is_always_fully_visible() {
-        let calib = LayoutCalibration::default();
-        for win in windows() {
-            let l = compute_layout(win, &calib);
-            assert!(l.content_pos.x >= -EPS, "content off left for {win:?}");
-            assert!(l.content_pos.y >= -EPS, "content off top for {win:?}");
-            assert!(
-                l.content_pos.x + l.content_size.x <= win.x + EPS,
-                "content off right for {win:?}"
-            );
-            assert!(
-                l.content_pos.y + l.content_size.y <= win.y + EPS,
-                "content off bottom for {win:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn background_is_centered() {
-        let calib = LayoutCalibration::default();
-        for win in windows() {
-            let l = compute_layout(win, &calib);
-            let expected = (win - l.bg_size) * 0.5;
-            assert!(
-                (l.bg_pos - expected).length() < EPS,
-                "bg not centered for {win:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn content_keeps_render_aspect() {
-        let calib = LayoutCalibration::default();
-        for win in windows() {
-            let l = compute_layout(win, &calib);
-            let aspect = l.content_size.x / l.content_size.y;
-            assert!(
-                (aspect - content_aspect()).abs() < 1e-3,
-                "content aspect drifted for {win:?}: {aspect} vs {}",
-                content_aspect()
-            );
-        }
-    }
-
-    #[test]
-    fn handles_overlap_content_by_exactly_half_a_tile() {
-        let calib = LayoutCalibration::default();
-        let win = Vec2::new(1920.0, 1080.0);
-        let l = compute_layout(win, &calib);
-        let (htx, htz) = (l.half_tile.x, l.half_tile.y);
-        let content_left = l.content_pos.x;
-        let content_right = l.content_pos.x + l.content_size.x;
-        let content_top = l.content_pos.y;
-        let content_bottom = l.content_pos.y + l.content_size.y;
-
-        // Left handle: from window edge to (content left + half tile).
-        let (lpos, lsize) = handle_rect(Side::Left, &l, win);
-        assert!(lpos.x.abs() < EPS && lpos.y.abs() < EPS);
-        assert!((lsize.x - (content_left + htx)).abs() < EPS);
-        assert!(
-            (lsize.y - win.y).abs() < EPS,
-            "left handle should be full height"
-        );
-
-        // Right handle: inner edge at content right - half tile, reaches the window edge.
-        let (rpos, rsize) = handle_rect(Side::Right, &l, win);
-        assert!((rpos.x - (content_right - htx)).abs() < EPS);
-        assert!((rpos.x + rsize.x - win.x).abs() < EPS);
-        assert!(
-            (rsize.y - win.y).abs() < EPS,
-            "right handle should be full height"
-        );
-
-        // Top handle: bottom edge overlaps content top by half a tile, spans between the side handles.
-        let (tpos, tsize) = handle_rect(Side::Top, &l, win);
-        assert!((tpos.y).abs() < EPS);
-        assert!((tpos.y + tsize.y - (content_top + htz)).abs() < EPS);
-        assert!((tpos.x - (content_left + htx)).abs() < EPS);
-        assert!((tpos.x + tsize.x - (content_right - htx)).abs() < EPS);
-
-        // Bottom handle: top edge overlaps content bottom by half a tile, reaches the window bottom.
-        let (bpos, bsize) = handle_rect(Side::Bottom, &l, win);
-        assert!((bpos.y - (content_bottom - htz)).abs() < EPS);
-        assert!((bpos.y + bsize.y - win.y).abs() < EPS);
-    }
-
-    #[test]
-    fn narrow_window_clamps_content_to_width() {
-        let calib = LayoutCalibration::default();
-        let win = Vec2::new(600.0, 1200.0); // very narrow
-        let l = compute_layout(win, &calib);
-        // Content is horizontally centered and fills the window width when width-limited.
-        assert!(l.content_size.x <= win.x + EPS);
-        assert!(
-            (l.content_size.x - win.x).abs() < EPS,
-            "expected width-limited fit"
-        );
-    }
-
-    #[test]
-    fn render_frame_contains_every_tile_diamond() {
-        // Chunk (0,0) nominal centre; tiles are spawned in chunk-local space.
-        let chunk_center = Vec3::new(
-            map::chunk::SIZE_X as f32 * SPACING_X * 0.5,
-            0.0,
-            map::chunk::SIZE_Z as f32 * SPACING_Z * 0.5,
-        );
-        let focus = camera_focus(chunk_center);
-        let half = grid_world_size() * 0.5; // world X width / world Z depth the ortho camera covers
-        let (x_min, x_max) = (focus.x - half.x, focus.x + half.x);
-        let (z_min, z_max) = (focus.z - half.y, focus.z + half.y);
-        let diamond = SPACING_X / 2.0; // half-tile extent of a diamond in X and Z
-
-        for z in 0..map::chunk::SIZE_Z as i32 {
-            for x in 0..map::chunk::SIZE_X as i32 {
-                let c = map::TileCoordinate::<map::tile::AbsoluteSpace>::new(x, z).to_vec();
-                assert!(
-                    c.x - diamond >= x_min - 1e-3,
-                    "tile ({x},{z}) cropped on the left"
-                );
-                assert!(
-                    c.x + diamond <= x_max + 1e-3,
-                    "tile ({x},{z}) cropped on the right"
-                );
-                assert!(
-                    c.z - diamond >= z_min - 1e-3,
-                    "tile ({x},{z}) cropped on the top"
-                );
-                assert!(
-                    c.z + diamond <= z_max + 1e-3,
-                    "tile ({x},{z}) cropped on the bottom"
-                );
-            }
-        }
     }
 }

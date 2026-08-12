@@ -13,7 +13,7 @@ use crate::{
     exploration::layout::{self, ExplorationAssets},
     map,
     materials::{grid::GridMaterial, player_shadow::PlayerShadowMaterial},
-    shared::player::{self, PLAYER_SIZES},
+    shared::player::{self, MainPlayer, PLAYER_SIZES},
     state::GameState,
 };
 
@@ -45,7 +45,7 @@ pub struct SpawningQueue {
 #[derive(Asset, Default, TypePath, Deserialize, Serialize)]
 pub struct SaveFile {
     pub player_info: player::Info,
-    pub player_position: map::TileCoordinate<map::tile::AbsoluteSpace>,
+    pub player_position: map::TileCoordinate<map::tile::WorldSpace>,
 }
 
 impl AssetLoader for SaveFile {
@@ -101,7 +101,7 @@ impl BevyPlugin for Plugin {
 
         app.add_systems(
             OnEnter(Phase::Spawning),
-            (map::setup, prepare_spawning).chain(),
+            (map::init_handles, prepare_spawning).chain(),
         )
         .add_systems(Update, process_spawning.run_if(in_state(Phase::Spawning)));
 
@@ -170,7 +170,7 @@ pub fn prepare_spawning(
 ) {
     info!("Preparing chunk data for incremental spawning...");
 
-    let half_tile_size = map::tile::SIZE / 2.0;
+    let half_tile_size = map::tile::EDGE_LENGTH / 2.0;
     commands.insert_resource(map::Handles {
         ground_material: tile_materials.add(GridMaterial {
             color: LinearRgba::new(0.1, 0.1, 0.1, 1.0),
@@ -184,7 +184,11 @@ pub fn prepare_spawning(
             base_color: Color::srgb(0.25, 0.25, 0.25),
             ..default()
         }),
-        block_mesh: meshes.add(Cuboid::new(map::tile::SIZE, 0.5, map::tile::SIZE)),
+        block_mesh: meshes.add(Cuboid::new(
+            map::tile::EDGE_LENGTH,
+            0.5,
+            map::tile::EDGE_LENGTH,
+        )),
         ..default()
     });
 
@@ -200,9 +204,6 @@ pub fn prepare_spawning(
     queue.pending_tiles = pending;
 }
 
-#[derive(Default, Reflect, GizmoConfigGroup)]
-pub struct MyRoundGizmos;
-
 pub fn process_spawning(
     mut commands: Commands,
     mut queue: ResMut<SpawningQueue>,
@@ -214,7 +215,6 @@ pub fn process_spawning(
     mut assets_materials: ResMut<Assets<StandardMaterial>>,
     mut assets_player_shadow_materials: ResMut<Assets<PlayerShadowMaterial>>,
     mut image_assets: ResMut<Assets<Image>>,
-    mut gizmos: Gizmos<MyRoundGizmos>,
 ) {
     // We give this system a maximum of 10 milliseconds to do work.
     // 60 FPS means we have 16.6ms per frame total. 10ms leaves room for rendering and other systems.
@@ -228,7 +228,7 @@ pub fn process_spawning(
                 &mut commands,
                 &map_handles,
                 tile,
-                map::TileCoordinate::new(x as i32, z as i32).to_vec(),
+                map::TileCoordinate::new(x as i32, z as i32).to_world(),
             );
         } else {
             break;
@@ -280,7 +280,7 @@ pub fn process_spawning(
         .get(loading_data.save_handle.as_ref().unwrap())
         .expect("Save file should be loaded at this point")
         .player_position;
-    let player_world_position = player_position.to_chunk().center(); //..to_vec();
+    let player_world_position = player_position.to_world();
     commands
         .spawn((
             Mesh3d(assets_meshes.add(Cuboid::new(PLAYER_SIZES.x, PLAYER_SIZES.y, PLAYER_SIZES.z))),
@@ -291,6 +291,7 @@ pub fn process_spawning(
                 player_world_position.z,
             )),
             // player,
+            MainPlayer,
             // RaycastMesh::<()>::default(),
         ))
         .with_children(|parent| {
@@ -305,15 +306,6 @@ pub fn process_spawning(
         });
 
     // 3D WOLRD ////////////////////////////////////////////////////////////////////////////////////
-
-    #[cfg(debug_assertions)]
-    {
-        gizmo().sphere(
-            player_position.to_chunk().center(),
-            0.1,
-            Color::srgb(0.8, 0.7, 0.6),
-        );
-    }
 
     // Camera
     commands
@@ -394,7 +386,6 @@ pub fn wait_finalize(
 }
 
 pub fn setup_ui(mut commands: Commands) {
-    warn!("Setting up loading UI");
     commands
         .spawn((
             Node {
@@ -419,6 +410,5 @@ pub fn setup_ui(mut commands: Commands) {
 }
 
 pub fn cleanup_ui(mut commands: Commands, q_ui_root: Single<Entity, With<UiRoot>>) {
-    warn!("Cleaning up loading UI");
     commands.entity(q_ui_root.entity()).despawn();
 }
